@@ -1450,7 +1450,9 @@ create_hashjoin_plan(PlannerInfo *root,
 	List	   *hashclauses;
 	HashJoin   *join_plan;
 	Hash	   *hash_plan;
-/*GB*/	Hash	   *outer_hash_plan;
+	/*3130 - declared variable for outer hash node*/	
+	Hash	   *outer_hash_plan;
+	/*3130 */
 
 	/* Get the join qual clauses (in plain expression form) */
 	if (IS_OUTER_JOIN(best_path->jpath.jointype))

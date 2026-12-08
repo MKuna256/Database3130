@@ -40,14 +40,68 @@ static void ExecHashIncreaseNumBatches(HashJoinTable hashtable);
  *		stub for pro forma compliance
  * ----------------------------------------------------------------
  */
+
 /*
+3130 ExecHash implementation as decribed in proj requirements
+*/
 TupleTableSlot *
 ExecHash(HashState *node)
 {
-	elog(ERROR, "Hash node does not support ExecProcNode call convention");
-	return NULL;
+    PlanState  *outerNode;
+    List       *hashkeys;
+    HashJoinTable hashtable;
+    TupleTableSlot *slot;
+    ExprContext *econtext;
+    uint32      hashvalue;
+
+    /*
+     * Get state info from node
+     */
+    outerNode = outerPlanState(node);
+    hashtable = node->hashtable;
+
+    /*
+     * Set expression context
+     */
+    hashkeys = node->hashkeys;
+    econtext = node->ps.ps_ExprContext;
+
+    /*
+     * Fetch one tuple from the child node
+     */
+    slot = ExecProcNode(outerNode);
+
+    /*
+     * If there are no more tuples, return NULL
+     */
+    if (TupIsNull(slot))
+        return NULL;
+
+    /*
+     * Compute the hash value and insert the tuple
+     * into the hash table
+     */
+    hashtable->totalTuples += 1;
+
+    econtext->ecxt_innertuple = slot;
+    econtext->ecxt_outertuple = slot;
+
+    hashvalue = ExecHashGetHashValue(hashtable,
+                                     econtext,
+                                     hashkeys);
+
+    ExecHashTableInsert(hashtable,
+                        ExecFetchSlotTuple(slot),
+                        hashvalue);
+
+    /*
+     * Return the tuple to the caller
+     */
+    return slot;
 }
-*/
+
+/* 3130 end of changes */
+
 /*GB : begin*/
 Node *
 MultiExecHash(HashState *node)
