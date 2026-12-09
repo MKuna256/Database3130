@@ -204,190 +204,308 @@ ExecHashJoin(HashJoinState *node)		/*GB: altered*/
 	
 	for (;;)
 	{
-		/*
-		 * If we don't have an outer tuple, get the next one
-		 */
-		
-		if ((node->hj_NeedNewInner || node->inner_exhausted) && (node->hj_NeedNewOuter || node->outer_exhausted))
-		{
-			if (!node->inner_exhausted){
-			innerTupleSlot = ExecProcNode((PlanState*)inner_hashNode);
-			node->isNextFetchInner=false;
-			node->js.ps.ps_InnerTupleSlot = innerTupleSlot;
+	
+	/* CSI3130/3530: Implementing the symmetric hash join algorithm */
+
+	/*check if we are working on a tuple join - fetch a new tuple once finished probing*/
+		if (!node->hj_LookingForMatch){
+
+			if(node->inner_exhausted && node->outer_exhausted){
+				printf("%d tuples were found by probing inner hash table\n", node->matches_by_probing_inner);
+				printf("%d tuples were found by probing outer hash table\n", node->matches_by_probing_outer);
+
+				return NULL;
+			}
 			
-			if (!TupIsNull(innerTupleSlot)){
-				node->hj_NeedNewInner=false;
-				bool isNullAttr;
-//				printf("got new inner \n");
-				
-	//get hash value
-				ExprContext *econtext = node->js.ps.ps_ExprContext;
-				econtext->ecxt_innertuple = innerTupleSlot;
-				hashvalue = ExecHashGetHashValue(outer_hashtable, econtext,		//GB: outer_hashtable?
-											  node->hj_InnerHashKeys);
+			/*Fetch inner tuple*/
+			if(!node->inner_exhausted && (node->isNextFetchInner || node->outer_exhausted)){
+				innerTupleSlot = ExecProcNode((PlanState*)inner_hashNode);
+				node->isNextFetchInner=false;
+
+				if(TupIsNull(innerTupleSlot)){
+					node->inner_exhausted = true;
+					continue;
+				}
 				node->js.ps.ps_InnerTupleSlot = innerTupleSlot;
 				econtext->ecxt_innertuple = node->js.ps.ps_InnerTupleSlot;
+
+				/*Calculate hash value for outer relation*/
+				hashvalue = ExecHashGetHashValue(outer_hashtable, econtext,		//GB: outer_hashtable?
+											  node->hj_InnerHashKeys);
 				
 				node->inner_hj_CurHashValue = hashvalue;
 				ExecHashGetBucketAndBatch(outer_hashtable, hashvalue,
 									  &node->outer_hj_CurBucketNo, &batchno);
 				node->outer_hj_CurTuple = NULL;		//reset current tuple in bucket in outer hash table
-			}else{
-				node->inner_exhausted=true;
-			}
-		}
-		
-		//now retrieve next outer
-		if (!node->outer_exhausted)
-		{
-		
-//			outerTupleSlot = ExecHashJoinOuterGetTuple(outerNode, node, &hashvalue);
-			outerTupleSlot = ExecProcNode((PlanState*)outer_hashNode);
-			node->isNextFetchInner=true;
-			node->js.ps.ps_OuterTupleSlot = outerTupleSlot;
-			
-			if (!TupIsNull(outerTupleSlot))
-			{
-				bool isNullAttr;
-//				printf("got new outer %s\n",DatumGetPointer(slot_getattr(outerTupleSlot,1,&isNullAttr)));
-//				printf("got new outer %s\n",DatumGetPointer(slot_getattr(outerTupleSlot,2,&isNullAttr)));
-//				printf("got new outer\n");
-//get hash value
-			node->hj_OuterNotEmpty = true;
-			ExprContext *econtext = node->js.ps.ps_ExprContext;
-			econtext->ecxt_outertuple = outerTupleSlot;
-			hashvalue = ExecHashGetHashValue(inner_hashtable, econtext,				//GB: inner_hashtable?
-											  node->hj_OuterHashKeys);
 
-			
-			node->js.ps.ps_OuterTupleSlot = outerTupleSlot;
-			econtext->ecxt_outertuple = outerTupleSlot;
-			node->hj_NeedNewOuter = false;
-			node->hj_MatchedOuter = false;		//for outer join
-
-			/*
-			 * now we have an outer tuple, find the corresponding bucket for
-			 * this tuple from the hash table
-			 */
-			node->outer_hj_CurHashValue = hashvalue;
-			ExecHashGetBucketAndBatch(inner_hashtable, hashvalue,
-									  &node->inner_hj_CurBucketNo, &batchno);
-			node->inner_hj_CurTuple = NULL;		//reset current tuple in bucket in inner hash table
-
-			/*
-			 * Now we've got an outer tuple and the corresponding hash bucket,
-			 * but this tuple may not belong to the current batch.
-			 */
-
-//GB: can we use only batchno 0?
-	Assert( batchno == inner_hashtable->curbatch);
-			if (false && batchno != inner_hashtable->curbatch)
-			{
-				/*
-				 * Need to postpone this outer tuple to a later batch. Save it
-				 * in the corresponding outer-batch file.
-				 */
-				Assert(batchno > inner_hashtable->curbatch);
-				ExecHashJoinSaveTuple(ExecFetchSlotTuple(outerTupleSlot),
-									  hashvalue,
-									  &inner_hashtable->outerBatchFile[batchno]);
-				node->hj_NeedNewOuter = true;
-				continue;		/* loop around for a new outer tuple */
-			}
-		}else{
-			node->outer_exhausted=true;
-		}
-		}	
-		}
-		
-		if (node->inner_exhausted && node->outer_exhausted)
-		{
-			/* end of join */			
-			printf("both inner (%f tuples) and outer (%f tuples) exhausted\n",inner_hashtable->totalTuples,outer_hashtable->totalTuples);
-			printf("Got %d matches by probing inner hash table\n",node->matches_by_probing_inner);
-			printf("Got %d matches by probing outer hash table\n",node->matches_by_probing_outer);
-			printf("Assuming outer is always probed first\n");
-				return NULL;
-		}
-
-		/*
-		 * OK, scan the selected hash bucket for matches
-		 */
-		
-
-		//use the current inner tuple,and probe outer hash table
-		if (!TupIsNull(node->js.ps.ps_InnerTupleSlot))
-		for(;;)
-		{
-			ExprContext *econtext = node->js.ps.ps_ExprContext;
-			econtext->ecxt_innertuple = node->js.ps.ps_InnerTupleSlot;
-			
-			curtuple = ExecScanHashBucket_probeouter(node, econtext);
-			if (curtuple == NULL)
-				break;		
-//printf("got <initial> result by probing outer hash table\n");			
-//			node->js.ps.ps_InnerTupleSlot = innerTupleSlot;
-//			econtext->ecxt_innertuple = innerTupleSlot;
-			
-			
-			outtuple= ExecStoreTuple(curtuple,
-									  node->outer_hj_HashTupleSlot,
-									  InvalidBuffer,
-									  false);	/* don't pfree this tuple */
-			econtext->ecxt_outertuple = outtuple;
-			ResetExprContext(econtext);			
-			
-			if (!node->outer_exhausted && !node->hj_NeedNewOuter && !TupIsNull(node->js.ps.ps_OuterTupleSlot) && ItemPointerGetBlockNumber(&curtuple->t_data->t_ctid) == ItemPointerGetBlockNumber(&node->js.ps.ps_OuterTupleSlot->tts_tuple->t_data->t_ctid) 
-				&& ItemPointerGetOffsetNumber(&curtuple->t_data->t_ctid) == ItemPointerGetOffsetNumber(&node->js.ps.ps_OuterTupleSlot->tts_tuple->t_data->t_ctid)){
-//				printf("repeated tuple \n");
-			
+				/*set states to probe outer relation*/
+				node->hj_ProbingInner = false;
+				node->hj_LookingForMatch = true;
 				
-			}else if (joinqual == NIL || ExecQual(joinqual, econtext, false))
-			{
-
-				if (otherqual == NIL || ExecQual(otherqual, econtext, false))
-				{
-					TupleTableSlot *result;
-
-					result = ExecProject(node->js.ps.ps_ProjInfo, &isDone);
-
-					if (isDone != ExprEndResult)
-					{
-//printf("got result by probing outer hash table\n");
-						node->matches_by_probing_outer++;						
-						node->js.ps.ps_TupFromTlist =
-							(isDone == ExprMultipleResult);
-						return result;
-					}
+			}
+			/*Fetch an outer tuple*/
+			else if (!node->outer_exhausted){
+				outerTupleSlot = ExecProcNode((PlanState*)outer_hashNode);
+				node->isNextFetchInner=true;
+				if(TupIsNull(outerTupleSlot)){
+					node->outer_exhausted = true;
+					continue;
 				}
+				node->js.ps.ps_OuterTupleSlot = outerTupleSlot;
+				econtext->ecxt_outertuple = outerTupleSlot;
+
+				/*Calculate hash value for inner relation*/
+				hashvalue = ExecHashGetHashValue(inner_hashtable, econtext,				//GB: inner_hashtable?
+												node->hj_OuterHashKeys);
+
+
+				node->hj_NeedNewOuter = false;
+				node->hj_MatchedOuter = false;		//for outer join
+
+				/*
+				* now we have an outer tuple, find the corresponding bucket for
+				* this tuple from the hash table
+				*/
+				node->outer_hj_CurHashValue = hashvalue;
+				ExecHashGetBucketAndBatch(inner_hashtable, hashvalue,
+										&node->inner_hj_CurBucketNo, &batchno);
+				node->inner_hj_CurTuple = NULL;	
+
+				/*set states to probe outer relation*/
+				node->hj_ProbingInner = true;
+				node->hj_LookingForMatch = true;
+			
 			}
 		}
-		
-		node->hj_NeedNewInner = true;
-		node->js.ps.ps_InnerTupleSlot=NULL;
-		
-		//use the current outer tuple,and probe inner hash table
-		if (!TupIsNull(node->js.ps.ps_OuterTupleSlot))
-		for (;;)
-		{
-			ExprContext *econtext = node->js.ps.ps_ExprContext;
+		/*Probe the hash table of other relation*/
+		/*Probing the inner hash table with the outer tuple*/
+		if (node->hj_ProbingInner){
+
 			econtext->ecxt_outertuple = node->js.ps.ps_OuterTupleSlot;
 			
 			curtuple = ExecScanHashBucket_probeinner(node, econtext);
-			if (curtuple == NULL)
-				break;			/* out of matches */
+			if (curtuple == NULL){
 
-			/*
-			 * we've got a match, but still need to test non-hashed quals
-			 */
-			inntuple = ExecStoreTuple(curtuple,
+				node->js.ps.ps_OuterTupleSlot = NULL;
+				node->hj_LookingForMatch = false;
+				continue;
+
+			}
+
+			innertuple= ExecStoreTuple(curtuple,
 									  node->inner_hj_HashTupleSlot,
 									  InvalidBuffer,
 									  false);	/* don't pfree this tuple */
-			econtext->ecxt_innertuple = inntuple;
+			econtext->ecxt_innertuple = innertuple;
+			ResetExprContext(econtext);	
+		}else{
+			/*Probing the outer hash table with the inner tuple*/
+			econtext->ecxt_innertuple = node->js.ps.ps_InnerTupleSlot;
+			
+			curtuple = ExecScanHashBucket_probeouter(node, econtext);
+			if (curtuple == NULL){
 
-			/* reset temp memory each time to avoid leaks from qual expr */
-			ResetExprContext(econtext);
+				node->js.ps.ps_InnerTupleSlot = NULL;
+				node->hj_LookingForMatch = false;
+				continue;
+
+			}
+
+			outertuple= ExecStoreTuple(curtuple,
+									  node->outer_hj_HashTupleSlot,
+									  InvalidBuffer,
+									  false);	/* don't pfree this tuple */
+			econtext->ecxt_outertuple = outertuple;
+			ResetExprContext(econtext);	
+		}
+
+
+
+
+// 		/*
+// 		 * If we don't have an outer tuple, get the next one
+// 		 */
+		
+// 		if ((node->hj_NeedNewInner || node->inner_exhausted) && (node->hj_NeedNewOuter || node->outer_exhausted))
+// 		{
+// 			if (!node->inner_exhausted){
+// 			innerTupleSlot = ExecProcNode((PlanState*)inner_hashNode);
+// 			node->isNextFetchInner=false;
+// 			node->js.ps.ps_InnerTupleSlot = innerTupleSlot;
+			
+// 			if (!TupIsNull(innerTupleSlot)){
+// 				node->hj_NeedNewInner=false;
+// 				bool isNullAttr;
+// //				printf("got new inner \n");
+				
+// 	//get hash value
+// 				ExprContext *econtext = node->js.ps.ps_ExprContext;
+// 				econtext->ecxt_innertuple = innerTupleSlot;
+// 				hashvalue = ExecHashGetHashValue(outer_hashtable, econtext,		//GB: outer_hashtable?
+// 											  node->hj_InnerHashKeys);
+// 				node->js.ps.ps_InnerTupleSlot = innerTupleSlot;
+// 				econtext->ecxt_innertuple = node->js.ps.ps_InnerTupleSlot;
+				
+// 				node->inner_hj_CurHashValue = hashvalue;
+// 				ExecHashGetBucketAndBatch(outer_hashtable, hashvalue,
+// 									  &node->outer_hj_CurBucketNo, &batchno);
+// 				node->outer_hj_CurTuple = NULL;		//reset current tuple in bucket in outer hash table
+// 			}else{
+// 				node->inner_exhausted=true;
+// 			}
+// 		}
+		
+		//now retrieve next outer
+// 		if (!node->outer_exhausted)
+// 		{
+		
+// //			outerTupleSlot = ExecHashJoinOuterGetTuple(outerNode, node, &hashvalue);
+// 			outerTupleSlot = ExecProcNode((PlanState*)outer_hashNode);
+// 			node->isNextFetchInner=true;
+// 			node->js.ps.ps_OuterTupleSlot = outerTupleSlot;
+			
+// 			if (!TupIsNull(outerTupleSlot))
+// 			{
+// 				bool isNullAttr;
+// //				printf("got new outer %s\n",DatumGetPointer(slot_getattr(outerTupleSlot,1,&isNullAttr)));
+// //				printf("got new outer %s\n",DatumGetPointer(slot_getattr(outerTupleSlot,2,&isNullAttr)));
+// //				printf("got new outer\n");
+// //get hash value
+// 			node->hj_OuterNotEmpty = true;
+// 			ExprContext *econtext = node->js.ps.ps_ExprContext;
+// 			econtext->ecxt_outertuple = outerTupleSlot;
+// 			hashvalue = ExecHashGetHashValue(inner_hashtable, econtext,				//GB: inner_hashtable?
+// 											  node->hj_OuterHashKeys);
+
+			
+// 			node->js.ps.ps_OuterTupleSlot = outerTupleSlot;
+// 			econtext->ecxt_outertuple = outerTupleSlot;
+// 			node->hj_NeedNewOuter = false;
+// 			node->hj_MatchedOuter = false;		//for outer join
+
+// 			/*
+// 			 * now we have an outer tuple, find the corresponding bucket for
+// 			 * this tuple from the hash table
+// 			 */
+// 			node->outer_hj_CurHashValue = hashvalue;
+// 			ExecHashGetBucketAndBatch(inner_hashtable, hashvalue,
+// 									  &node->inner_hj_CurBucketNo, &batchno);
+// 			node->inner_hj_CurTuple = NULL;		//reset current tuple in bucket in inner hash table
+
+// 			/*
+// 			 * Now we've got an outer tuple and the corresponding hash bucket,
+// 			 * but this tuple may not belong to the current batch.
+// 			 */
+
+// //GB: can we use only batchno 0?
+// 	Assert( batchno == inner_hashtable->curbatch);
+// 			if (false && batchno != inner_hashtable->curbatch)
+// 			{
+// 				/*
+// 				 * Need to postpone this outer tuple to a later batch. Save it
+// 				 * in the corresponding outer-batch file.
+// 				 */
+// 				Assert(batchno > inner_hashtable->curbatch);
+// 				ExecHashJoinSaveTuple(ExecFetchSlotTuple(outerTupleSlot),
+// 									  hashvalue,
+// 									  &inner_hashtable->outerBatchFile[batchno]);
+// 				node->hj_NeedNewOuter = true;
+// 				continue;		/* loop around for a new outer tuple */
+// 			}
+// 		}else{
+// 			node->outer_exhausted=true;
+// 		}
+// 		}	
+// 		}
+		
+// 		if (node->inner_exhausted && node->outer_exhausted)
+// 		{
+// 			/* end of join */			
+// 			printf("both inner (%f tuples) and outer (%f tuples) exhausted\n",inner_hashtable->totalTuples,outer_hashtable->totalTuples);
+// 			printf("Got %d matches by probing inner hash table\n",node->matches_by_probing_inner);
+// 			printf("Got %d matches by probing outer hash table\n",node->matches_by_probing_outer);
+// 			printf("Assuming outer is always probed first\n");
+// 				return NULL;
+// 		}
+
+// 		/*
+// 		 * OK, scan the selected hash bucket for matches
+// 		 */
+		
+
+// 		//use the current inner tuple,and probe outer hash table
+// 		if (!TupIsNull(node->js.ps.ps_InnerTupleSlot))
+// 		for(;;)
+// 		{
+// 			ExprContext *econtext = node->js.ps.ps_ExprContext;
+// 			econtext->ecxt_innertuple = node->js.ps.ps_InnerTupleSlot;
+			
+// 			curtuple = ExecScanHashBucket_probeouter(node, econtext);
+// 			if (curtuple == NULL)
+// 				break;		
+// //printf("got <initial> result by probing outer hash table\n");			
+// //			node->js.ps.ps_InnerTupleSlot = innerTupleSlot;
+// //			econtext->ecxt_innertuple = innerTupleSlot;
+			
+			
+// 			outtuple= ExecStoreTuple(curtuple,
+// 									  node->outer_hj_HashTupleSlot,
+// 									  InvalidBuffer,
+// 									  false);	/* don't pfree this tuple */
+// 			econtext->ecxt_outertuple = outtuple;
+// 			ResetExprContext(econtext);			
+			
+// 			if (!node->outer_exhausted && !node->hj_NeedNewOuter && !TupIsNull(node->js.ps.ps_OuterTupleSlot) && ItemPointerGetBlockNumber(&curtuple->t_data->t_ctid) == ItemPointerGetBlockNumber(&node->js.ps.ps_OuterTupleSlot->tts_tuple->t_data->t_ctid) 
+// 				&& ItemPointerGetOffsetNumber(&curtuple->t_data->t_ctid) == ItemPointerGetOffsetNumber(&node->js.ps.ps_OuterTupleSlot->tts_tuple->t_data->t_ctid)){
+// //				printf("repeated tuple \n");
+			
+				
+// 			}else if (joinqual == NIL || ExecQual(joinqual, econtext, false))
+// 			{
+
+// 				if (otherqual == NIL || ExecQual(otherqual, econtext, false))
+// 				{
+// 					TupleTableSlot *result;
+
+// 					result = ExecProject(node->js.ps.ps_ProjInfo, &isDone);
+
+// 					if (isDone != ExprEndResult)
+// 					{
+// //printf("got result by probing outer hash table\n");
+// 						node->matches_by_probing_outer++;						
+// 						node->js.ps.ps_TupFromTlist =
+// 							(isDone == ExprMultipleResult);
+// 						return result;
+// 					}
+// 				}
+// 			}
+// 		}
+		
+// 		node->hj_NeedNewInner = true;
+// 		node->js.ps.ps_InnerTupleSlot=NULL;
+		
+// 		//use the current outer tuple,and probe inner hash table
+// 		if (!TupIsNull(node->js.ps.ps_OuterTupleSlot))
+// 		for (;;)
+// 		{
+// 			ExprContext *econtext = node->js.ps.ps_ExprContext;
+// 			econtext->ecxt_outertuple = node->js.ps.ps_OuterTupleSlot;
+			
+// 			curtuple = ExecScanHashBucket_probeinner(node, econtext);
+// 			if (curtuple == NULL)
+// 				break;			/* out of matches */
+
+// 			/*
+// 			 * we've got a match, but still need to test non-hashed quals
+// 			 */
+// 			inntuple = ExecStoreTuple(curtuple,
+// 									  node->inner_hj_HashTupleSlot,
+// 									  InvalidBuffer,
+// 									  false);	/* don't pfree this tuple */
+// 			econtext->ecxt_innertuple = inntuple;
+
+// 			/* reset temp memory each time to avoid leaks from qual expr */
+// 			ResetExprContext(econtext);
 
 			/*
 			 * if we pass the qual, then save state for next call and have
@@ -409,62 +527,68 @@ ExecHashJoin(HashJoinState *node)		/*GB: altered*/
 					if (isDone != ExprEndResult)
 					{
 //printf("got result by probing inner hash table\n");	
-						node->matches_by_probing_inner++;						
+						if(node->hj_ProbingInner){
+							node->matches_by_probing_inner++;	
+						}else {
+							node->matches_by_probing_outer++;
+						}
+											
 						node->js.ps.ps_TupFromTlist =
 							(isDone == ExprMultipleResult);
 						return result;
 					}
 				}
-
-				/*
-				 * If we didn't return a tuple, may need to set NeedNewOuter
-				 */
-				if (node->js.jointype == JOIN_IN)
-				{
-					node->hj_NeedNewOuter = true;
-					break;		/* out of loop over hash bucket */
-				}
 			}
-		}
+		// 		/*
+		// 		 * If we didn't return a tuple, may need to set NeedNewOuter
+		// 		 */
+		// 		if (node->js.jointype == JOIN_IN)
+		// 		{
+		// 			node->hj_NeedNewOuter = true;
+		// 			break;		/* out of loop over hash bucket */
+		// 		}
+		// 	}
+		// }
 
-		/*
-		 * Now the current outer tuple has run out of matches, so check
-		 * whether to emit a dummy outer-join tuple. If not, loop around to
-		 * get a new outer tuple.
-		 */
-		node->hj_NeedNewOuter = true;
-		node->js.ps.ps_OuterTupleSlot=NULL;
+		// /*
+		//  * Now the current outer tuple has run out of matches, so check
+		//  * whether to emit a dummy outer-join tuple. If not, loop around to
+		//  * get a new outer tuple.
+		//  */
+		// node->hj_NeedNewOuter = true;
+		// node->js.ps.ps_OuterTupleSlot=NULL;
 		
-		node->hj_OuterNotEmpty = false;
+		// node->hj_OuterNotEmpty = false;
 		
-		if (!node->hj_MatchedOuter &&
-			node->js.jointype == JOIN_LEFT)
-		{
-			/*
-			 * We are doing an outer join and there were no join matches for
-			 * this outer tuple.  Generate a fake join tuple with nulls for
-			 * the inner tuple, and return it if it passes the non-join quals.
-			 */
-			econtext->ecxt_innertuple = node->hj_NullInnerTupleSlot;
+		// if (!node->hj_MatchedOuter &&
+		// 	node->js.jointype == JOIN_LEFT)
+		// {
+		// 	/*
+		// 	 * We are doing an outer join and there were no join matches for
+		// 	 * this outer tuple.  Generate a fake join tuple with nulls for
+		// 	 * the inner tuple, and return it if it passes the non-join quals.
+		// 	 */
+		// 	econtext->ecxt_innertuple = node->hj_NullInnerTupleSlot;
 
-			if (ExecQual(otherqual, econtext, false))
-			{
-				/*
-				 * qualification was satisfied so we project and return the
-				 * slot containing the result tuple using ExecProject().
-				 */
-				TupleTableSlot *result;
+		// 	if (ExecQual(otherqual, econtext, false))
+		// 	{
+		// 		/*
+		// 		 * qualification was satisfied so we project and return the
+		// 		 * slot containing the result tuple using ExecProject().
+		// 		 */
+		// 		TupleTableSlot *result;
 
-				result = ExecProject(node->js.ps.ps_ProjInfo, &isDone);
+		// 		result = ExecProject(node->js.ps.ps_ProjInfo, &isDone);
 
-				if (isDone != ExprEndResult)
-				{
-					node->js.ps.ps_TupFromTlist =
-						(isDone == ExprMultipleResult);
-					return result;
-				}
-			}
-		}
+		// 		if (isDone != ExprEndResult)
+		// 		{
+		// 			node->js.ps.ps_TupFromTlist =
+		// 				(isDone == ExprMultipleResult);
+		// 			return result;
+		// 		}
+		// 	}
+		// }
+/*CSI3130 end of change*/
 	}
 }
 
