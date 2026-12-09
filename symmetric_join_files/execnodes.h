@@ -1142,6 +1142,12 @@ typedef struct HashJoinState
 	int matches_by_probing_inner;
 	int matches_by_probing_outer;
 	bool isNextFetchInner;		//false -> outer, true->inner
+/*CSI3130/3530: states needed to support symmetric hash has already been implemented
+adding the states of knowing whether we are currently probing the inner or outer hash table and
+another state to know if we are still looking for a match for the current tuple */
+	bool hj_ProbingInner;  //false -> outer, true->inner
+	bool hj_LookingForMatch; //false -> found match, true -> still probing for match
+/* CSI3130 - end of edits */
 } HashJoinState;
 
 

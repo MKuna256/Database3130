@@ -42,7 +42,7 @@ static void ExecHashIncreaseNumBatches(HashJoinTable hashtable);
  */
 
 /*
-3130 ExecHash implementation as decribed in proj requirements
+CSI3130/3530: ExecHash implementation as decribed in proj requirements
 */
 TupleTableSlot *
 ExecHash(HashState *node)
@@ -100,7 +100,7 @@ ExecHash(HashState *node)
     return slot;
 }
 
-/* 3130 end of changes */
+/* CSI3130 end of change */
 
 /*GB : begin*/
 Node *
@@ -343,7 +343,12 @@ ExecHashTableCreate(Hash *node, List *hashOperators)
 
 	ExecChooseHashTableSize(outerNode->plan_rows, outerNode->plan_width,
 							&nbuckets, &nbatch);
+	/*CSI3130/3530: Allowing for one batch in memory but setting nbatch to 1 and 
+	setting growth to false so the batches cannot be increased
+	 */
+	nbatch = 1;
 
+	/*CSI3130 - end of change*/
 #ifdef HJDEBUG
 	printf("nbatch = %d, nbuckets = %d\n", nbatch, nbuckets);
 #endif
@@ -361,7 +366,7 @@ ExecHashTableCreate(Hash *node, List *hashOperators)
 	hashtable->curbatch = 0;
 	hashtable->nbatch_original = nbatch;
 	hashtable->nbatch_outstart = nbatch;
-	hashtable->growEnabled = true;
+	hashtable->growEnabled = false;
 	hashtable->totalTuples = 0;
 	hashtable->innerBatchFile = NULL;
 	hashtable->outerBatchFile = NULL;

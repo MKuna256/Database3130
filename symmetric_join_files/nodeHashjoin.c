@@ -534,7 +534,9 @@ ExecInitHashJoin(HashJoin *node, EState *estate)
 	ExecInitResultTupleSlot(estate, &hjstate->js.ps);
 	hjstate->hj_OuterTupleSlot = ExecInitExtraTupleSlot(estate);
 	hjstate->hj_InnerTupleSlot = ExecInitExtraTupleSlot(estate);
-	hjstate->isNextFetchInner=false;
+	/*CSI3130/3530: initalizing to start with inner relation*/
+	hjstate->isNextFetchInner=true;
+	/*CSI3130 - end of change*/
 	switch (node->join.jointype)
 	{
 		case JOIN_INNER:
@@ -636,6 +638,15 @@ ExecInitHashJoin(HashJoin *node, EState *estate)
 	hjstate->hj_OuterNotEmpty = false;
 	hjstate->matches_by_probing_inner=0;
 	hjstate->matches_by_probing_outer=0;
+
+	/*CSI3130/3530: initalizing the states for the symmetric hash algo,
+	setting to false as there is no probing or current tuples we are looking for matches */
+
+	hjstate->hj_ProbingInner = false;
+	hjstate->hj_LookingForMatch = false;
+
+	/*CSI3130 - end of change*/
+
 	return hjstate;
 }
 
