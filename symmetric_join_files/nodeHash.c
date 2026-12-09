@@ -167,61 +167,61 @@ MultiExecHash(HashState *node)
  *		than one batch is required.
  * ----------------------------------------------------------------
  */
-TupleTableSlot *
-ExecHash(HashState *node)
-{
-	PlanState  *outerNode;
-	List	   *hashkeys;
-	HashJoinTable hashtable;
-	TupleTableSlot *slot;
-	ExprContext *econtext;
-	uint32		hashvalue;
+// TupleTableSlot *
+// ExecHash(HashState *node)
+// {
+// 	PlanState  *outerNode;
+// 	List	   *hashkeys;
+// 	HashJoinTable hashtable;
+// 	TupleTableSlot *slot;
+// 	ExprContext *econtext;
+// 	uint32		hashvalue;
 
-	/* must provide our own instrumentation support */
-	if (node->ps.instrument)
-		InstrStartNode(node->ps.instrument);
+// 	/* must provide our own instrumentation support */
+// 	if (node->ps.instrument)
+// 		InstrStartNode(node->ps.instrument);
 
-	/*
-	 * get state info from node
-	 */
-	outerNode = outerPlanState(node);
-	hashtable = node->hashtable;
+// 	/*
+// 	 * get state info from node
+// 	 */
+// 	outerNode = outerPlanState(node);
+// 	hashtable = node->hashtable;
 
-	/*
-	 * set expression context
-	 */
-	hashkeys = node->hashkeys;
-	econtext = node->ps.ps_ExprContext;
+// 	/*
+// 	 * set expression context
+// 	 */
+// 	hashkeys = node->hashkeys;
+// 	econtext = node->ps.ps_ExprContext;
 
-	/*
-	 * get one inner tuples and insert into the hash table (or temp files)
-	 */
+// 	/*
+// 	 * get one inner tuples and insert into the hash table (or temp files)
+// 	 */
 	
-	slot = ExecProcNode(outerNode);
-	if (!TupIsNull(slot))
-	{
-		hashtable->totalTuples += 1;
-		/* We have to compute the hash value */
-		econtext->ecxt_innertuple = slot;
-		econtext->ecxt_outertuple = slot;	//in case of outer hash table
-		hashvalue = ExecHashGetHashValue(hashtable, econtext, hashkeys);
-		ExecHashTableInsert(hashtable, ExecFetchSlotTuple(slot), hashvalue);
-	}else{
+// 	slot = ExecProcNode(outerNode);
+// 	if (!TupIsNull(slot))
+// 	{
+// 		hashtable->totalTuples += 1;
+// 		/* We have to compute the hash value */
+// 		econtext->ecxt_innertuple = slot;
+// 		econtext->ecxt_outertuple = slot;	//in case of outer hash table
+// 		hashvalue = ExecHashGetHashValue(hashtable, econtext, hashkeys);
+// 		ExecHashTableInsert(hashtable, ExecFetchSlotTuple(slot), hashvalue);
+// 	}else{
 
-		/* must provide our own instrumentation support */
-		if (node->ps.instrument)
-			InstrStopNodeMulti(node->ps.instrument, hashtable->totalTuples);
-		return NULL;
-	}
-	/*
-	 * We do not return the hash table directly because it's not a subtype of
-	 * Node, and so would violate the MultiExecProcNode API.  Instead, our
-	 * parent Hashjoin node is expected to know how to fish it out of our node
-	 * state.  Ugly but not really worth cleaning up, since Hashjoin knows
-	 * quite a bit more about Hash besides that.
-	 */
-	return slot;
-}
+// 		/* must provide our own instrumentation support */
+// 		if (node->ps.instrument)
+// 			InstrStopNodeMulti(node->ps.instrument, hashtable->totalTuples);
+// 		return NULL;
+// 	}
+// 	/*
+// 	 * We do not return the hash table directly because it's not a subtype of
+// 	 * Node, and so would violate the MultiExecProcNode API.  Instead, our
+// 	 * parent Hashjoin node is expected to know how to fish it out of our node
+// 	 * state.  Ugly but not really worth cleaning up, since Hashjoin knows
+// 	 * quite a bit more about Hash besides that.
+// 	 */
+// 	return slot;
+// }
 
 /* ----------------------------------------------------------------
  *		ExecInitHash

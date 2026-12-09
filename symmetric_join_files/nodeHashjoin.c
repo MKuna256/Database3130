@@ -292,11 +292,11 @@ ExecHashJoin(HashJoinState *node)		/*GB: altered*/
 
 			}
 
-			innertuple= ExecStoreTuple(curtuple,
+			inntuple= ExecStoreTuple(curtuple,
 									  node->inner_hj_HashTupleSlot,
 									  InvalidBuffer,
 									  false);	/* don't pfree this tuple */
-			econtext->ecxt_innertuple = innertuple;
+			econtext->ecxt_innertuple = inntuple;
 			ResetExprContext(econtext);	
 		}else{
 			/*Probing the outer hash table with the inner tuple*/
@@ -311,11 +311,11 @@ ExecHashJoin(HashJoinState *node)		/*GB: altered*/
 
 			}
 
-			outertuple= ExecStoreTuple(curtuple,
+			outtuple= ExecStoreTuple(curtuple,
 									  node->outer_hj_HashTupleSlot,
 									  InvalidBuffer,
 									  false);	/* don't pfree this tuple */
-			econtext->ecxt_outertuple = outertuple;
+			econtext->ecxt_outertuple = outtuple;
 			ResetExprContext(econtext);	
 		}
 
