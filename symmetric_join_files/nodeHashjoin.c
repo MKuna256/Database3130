@@ -32,6 +32,13 @@ static TupleTableSlot *ExecHashJoinGetSavedTuple(HashJoinState *hjstate,
 						  TupleTableSlot *tupleSlot);
 static int	ExecHashJoinNewBatch(HashJoinState *hjstate);
 
+/*CSI3130: Added the declaration for the probing to avoid error*/
+
+static HeapTuple ExecScanHashBucket_probeouter(HashJoinState *hjstate, ExprContext *econtext);
+
+static HeapTuple ExecScanHashBucket_probeinner(HashJoinState *hjstate, ExprContext *econtext);
+			
+
 
 /* ----------------------------------------------------------------
  *		ExecHashJoin
